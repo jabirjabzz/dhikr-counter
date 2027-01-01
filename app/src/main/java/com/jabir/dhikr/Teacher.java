@@ -2,12 +2,8 @@ package com.jabir.dhikr;
 
 import android.media.AudioRecord;
 
-import java.util.ArrayList;
-import java.util.List;
-
-/** Records the teaching steps: three single recitations, then ten in a row. Audio stays in memory only. */
+/** Records the phrase said ten times and learns it. Audio stays in memory unless the user saves it. */
 final class Teacher {
-    private final List<Features.Take> takes = new ArrayList<>();
     private Voice voice;
     private short[] pcm = new short[0];
     private int len;
@@ -49,26 +45,17 @@ final class Teacher {
         if (t != null) try { t.join(1500); } catch (InterruptedException ignored) { }
     }
 
-    void clear() { cancel(); takes.clear(); voice = null; pcm = new short[0]; len = 0; }
+    void clear() { cancel(); voice = null; pcm = new short[0]; len = 0; }
 
-    /** Finishes one single recitation. Returns how many good ones we have, or -1 if it was not clear. */
-    int take() {
-        cancel();
-        Features.Take t = Features.analyse(pcm, len);
-        if (t == null || t.seconds() < 0.3 || t.seconds() > 25) return -1;
-        takes.add(t);
-        if (takes.size() == 3) voice = Voice.fromTakes(takes);
-        return takes.size();
-    }
-
-    boolean ready() { return voice != null; }
-
-    /** Finishes the ten-in-a-row check. */
     Voice.Check check(int expected) {
         cancel();
-        voice = Voice.fromTakes(takes);
-        return voice.calibrate(pcm, len, expected);
+        Voice.Check c = new Voice.Check();
+        voice = Voice.learn(pcm, len, expected, c);
+        if (c.heard == 0) voice = null;
+        return c;
     }
 
     Voice voice() { return voice; }
+
+    String saveRecording(android.content.Context c) { return len == 0 ? null : Compat.saveWav(c, pcm, len); }
 }

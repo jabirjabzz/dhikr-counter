@@ -15,8 +15,15 @@ final class Matcher {
     /** Extra tolerance while the counting is in a steady rhythm. */
     private static final float RHYTHM = 1.12f;
     /** Small cost for speeding up, and the shortest match allowed compared with the example. */
-    private static final float SKIP = 0.06f, MIN_LEN = 0.6f;
-    private final int K;
+    private static final float SKIP = 0.06f, MIN_LEN = 0.7f;
+    private static final float BET = 0.95f;
+    private final int LIVE;
+    private static final float SURE = 0.88f;
+    /** Taught examples, and after them up to LIVE recent clear repetitions from this session. */
+    private int K;
+    private final int taught;
+    private int learnt = 0;
+    private final float[][] heard = new float[2048][];
     private final float[][][] tpl;
     private final float limit;
     private final float[] scale;
@@ -26,6 +33,7 @@ final class Matcher {
     private long t = 0, blockedTo = -1;
     private Hit cand;
     private int candLen;
+    private boolean ended = false;
     private float lastEnd = 9;
     private final boolean[] speech = new boolean[4096];
     private final float[] q = new float[Features.DIM];
@@ -33,22 +41,45 @@ final class Matcher {
     private final long[] ends = new long[4];
     private int nEnds = 0;
 
-    Matcher(List<float[][]> templates, float[] scale, float limit) {
-        K = templates.size();
-        tpl = new float[K][][];
-        d = new float[K][4][]; c = new float[K][4][]; s = new long[K][4][];
+    Matcher(List<float[][]> templates, float[] scale, float limit) { this(templates, scale, limit, 4); }
+
+    Matcher(List<float[][]> templates, float[] scale, float limit, int follow) {
+        LIVE = follow;
+        K = taught = templates.size();
+        int M = K + LIVE;
+        tpl = new float[M][][];
+        d = new float[M][4][]; c = new float[M][4][]; s = new long[M][4][];
         for (int k = 0; k < K; k++) {
             float[][] a = templates.get(k);
             tpl[k] = new float[a.length][Features.DIM];
             for (int i = 0; i < a.length; i++) for (int j = 0; j < Features.DIM; j++) tpl[k][i][j] = a[i][j] * scale[j];
-            for (int g = 0; g < 4; g++) {
-                d[k][g] = new float[a.length + 1]; c[k][g] = new float[a.length + 1]; s[k][g] = new long[a.length + 1];
-                Arrays.fill(d[k][g], INF);
-                Arrays.fill(c[k][g], INF);
-            }
+            blank(k);
         }
         this.scale = scale;
         this.limit = limit;
+    }
+
+    private void blank(int k) {
+        int n = tpl[k].length + 1;
+        for (int g = 0; g < 4; g++) {
+            d[k][g] = new float[n]; c[k][g] = new float[n]; s[k][g] = new long[n];
+            Arrays.fill(d[k][g], INF);
+            Arrays.fill(c[k][g], INF);
+        }
+    }
+
+    /** Learns from a clear repetition, so the app follows your speed and the room as you go on. */
+    private void learn(Hit h) {
+        int n = (int) (h.end - h.start + 1);
+        if (LIVE == 0 || h.cost > limit * SURE || n < 8 || t - h.start >= heard.length) return;
+        int k = taught + learnt++ % LIVE;
+        tpl[k] = new float[n][];
+        for (int i = 0; i < n; i++) {
+            tpl[k][i] = heard[(int) ((h.start + i) % heard.length)];
+            if (tpl[k][i] == null) tpl[k][i] = new float[Features.DIM];
+        }
+        blank(k);
+        K = Math.max(K, k + 1);
     }
 
     float lastEndCost() { return lastEnd; }
@@ -57,6 +88,7 @@ final class Matcher {
     Hit step(float[] f, boolean isSpeech) {
         speech[(int) (t % speech.length)] = isSpeech;
         for (int j = 0; j < q.length; j++) q[j] = f[j] * scale[j];
+        heard[(int) (t % heard.length)] = q.clone();
         int now = (int) (t & 3), p1 = (int) ((t + 3) & 3), p2 = (int) ((t + 2) & 3), p3 = (int) ((t + 1) & 3);
         lastEnd = 9;
         float lim = inRhythm() ? limit * RHYTHM : limit;
@@ -106,19 +138,33 @@ final class Matcher {
     }
 
     /** Lets a pending match settle when the audio has ended. */
-    Hit idle() { t++; return settle(); }
+    Hit idle() { ended = true; t++; return settle(); }
 
     private Hit settle() {
         // Wait briefly in case an even better alignment ends a moment later.
         if (cand == null || t - 1 - cand.end < Math.max(6, Math.min(25, candLen / 5))) return null;
+        if (!ended && betterComing()) return null;
         Hit h = cand;
         cand = null;
         // The next repetition may begin only after this one (tiny overlap allowed for run-together speech).
         blockedTo = h.end - Math.max(2, candLen / 10);
         for (int k = 0; k < K; k++) for (int g = 0; g < 4; g++)
             for (int i = 1; i < d[k][g].length; i++) if (s[k][g][i] <= blockedTo) d[k][g][i] = INF;
+        learn(h);
         ends[nEnds++ % ends.length] = h.end;
         return h;
+    }
+
+    /** True while a clearly better match that overlaps the waiting one is still being heard. */
+    private boolean betterComing() {
+        if (t - 1 - cand.end > candLen) return false;
+        int g = (int) ((t - 1) & 3);
+        for (int k = 0; k < K; k++) {
+            int L = tpl[k].length;
+            for (int i = (int) (L * 0.4f); i <= L; i++)
+                if (d[k][g][i] < i * cand.cost * BET && s[k][g][i] <= cand.end - candLen * 0.2f && s[k][g][i] > blockedTo) return true;
+        }
+        return false;
     }
 
     private boolean inRhythm() {

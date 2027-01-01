@@ -91,7 +91,7 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface public int tap(long id, int delta) {
             int n = store.count(id, false, delta), t = store.target(id);
-            if (delta > 0 && t > 0 && n % t == 0) Compat.vibrate(MainActivity.this, 500);
+            if (delta > 0 && t > 0 && n % t == 0) Compat.vibrate(MainActivity.this);
             else runOnUiThread(new Runnable() { public void run() { web.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); } });
             return n;
         }
@@ -122,13 +122,8 @@ public final class MainActivity extends Activity {
             } }); } });
         }
 
-        @JavascriptInterface public void teachTake() {
-            new Thread(new Runnable() { public void run() { js("onTeach({takes:" + teacher.take() + "})"); } }).start();
-        }
-
         @JavascriptInterface public void teachCheck(final int expected) {
             new Thread(new Runnable() { public void run() {
-                if (!teacher.ready()) { js("onTeach({takes:-1})"); return; }
                 Voice.Check c = teacher.check(expected);
                 js("onTeach({heard:" + c.heard + ",exact:" + c.exact + "})");
             } }).start();
@@ -140,6 +135,11 @@ public final class MainActivity extends Activity {
                 teacher.clear();
                 return true;
             } catch (Exception e) { return false; }
+        }
+
+        @JavascriptInterface public String teachSaveRecording() {
+            String n = teacher.saveRecording(MainActivity.this);
+            return n == null ? "" : n;
         }
 
         @JavascriptInterface public void teachCancel() { teacher.clear(); }

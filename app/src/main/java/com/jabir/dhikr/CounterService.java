@@ -118,7 +118,7 @@ public final class CounterService extends Service {
 
     private void bump(long id, boolean voice) {
         int n = Store.get(this).count(id, voice, 1), target = Store.get(this).target(id);
-        if (target > 0 && n % target == 0) Compat.vibrate(this, 500);
+        if (target > 0 && n % target == 0) Compat.vibrate(this);
         refresh(id);
         MainActivity.counted(id, n);
     }

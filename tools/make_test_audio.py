@@ -13,7 +13,7 @@ def tts(txt,v,lang,speed,pitch):
     return b[k[0]:k[-1]]
 def vary(x):
     # smooth random time warp of up to +-20% locally, small formant shift, level and tilt changes
-    n=len(x); m=max(4,n//3000); r=np.interp(np.arange(n),np.linspace(0,n,m),1+rng.uniform(-.2,.2,m))
+    n=len(x); m=max(4,n//3000); r=np.interp(np.arange(n),np.linspace(0,n,m),1+rng.uniform(-.33,.33,m))
     pos=np.cumsum(r); pos=pos[pos<n-1]
     # overlap-add stretching to keep pitch
     W=480;H=120;win=np.hanning(W); L=int(len(pos)); y=np.zeros(L+W);w=np.zeros(L+W)+1e-6
@@ -35,20 +35,23 @@ def scene(parts,gapf,snr,rev=True):
     x=x+nz*p*10**(-snr/20); x*=6000/p*10**(rng.uniform(-6,2)/20)
     return np.clip(x,-32767,32767).astype(np.int16)
 def save(f,x): x.tofile(f)
+
 os.makedirs('d',exist_ok=True)
 man=open('d/list.txt','w'); cid=0
 for v in ['m1','m3','m7','f2','whisper']:
   for name,txt in P.items():
-    snr=rng.choice([25,18,12]); base=rng.uniform(140,220); pit=rng.uniform(30,60)
-    def rep(sp=1.0): return vary(tts(txt,v,'ar',base*sp*rng.uniform(.88,1.12),pit+rng.uniform(-8,8)))
+    base=rng.uniform(170,290); pit=rng.uniform(30,60)
+    def rep(sp=1.0): return vary(tts(txt,v,'ar',max(85,base*sp*rng.uniform(.85,1.15)),pit+rng.uniform(-10,10)))
+    sn=lambda:rng.choice([25,18,12])
     d=f'd/c{cid}'; cid+=1; os.makedirs(d,exist_ok=True)
-    for i in range(3): save(f'{d}/t{i}.raw',scene([rep(.9)],lambda:.3,snr))
-    save(f'{d}/cal.raw',scene([rep() for _ in range(10)],lambda:rng.uniform(.03,.35),snr))
-    save(f'{d}/normal.raw',scene([rep() for _ in range(33)],lambda:rng.uniform(.03,.35) if rng.random()>.1 else 1.2,snr))
-    save(f'{d}/nopause.raw',scene([rep() for _ in range(33)],lambda:0.0,snr))
-    save(f'{d}/fast.raw',scene([rep(1.35) for _ in range(33)],lambda:rng.uniform(0,.08),snr))
-    save(f'{d}/slow.raw',scene([rep(.7) for _ in range(33)],lambda:rng.uniform(.2,2),snr))
+    for i in range(3): save(f'{d}/t{i}.raw',scene([rep(.55)],lambda:.3,sn()))
+    g=rng.choice([0,.1,.35]); gap=lambda:rng.uniform(0,.05+g)
+    save(f'{d}/cal.raw',scene([rep() for _ in range(10)],gap,sn()))
+    save(f'{d}/normal.raw',scene([rep() for _ in range(33)],gap,sn()))
+    save(f'{d}/nopause.raw',scene([rep() for _ in range(33)],lambda:0.0,sn()))
+    save(f'{d}/fast.raw',scene([rep(1.25) for _ in range(33)],lambda:rng.uniform(0,.08),sn()))
+    save(f'{d}/slow.raw',scene([rep(.7) for _ in range(33)],lambda:rng.uniform(.1,1.5),sn()))
     talk=[vary(tts(t,v,l,rng.uniform(150,190),pit)) for l,t in [('en','please send me the invoice for the boxes and call me when the driver reaches the warehouse'),('ml','നാളെ രാവിലെ കട തുറക്കുമ്പോൾ എന്നെ വിളിക്കണം വണ്ടി വന്നാൽ പറയണം'),('en','what time are you coming home today I am waiting here')]]
     others=[vary(tts(t,v,'ar',base,pit)) for n,t in P.items() if n!=name and not (name=='subhanallah' and n=='bihamdihi') and not(name=='bihamdihi' and n=='subhanallah')]
-    save(f'{d}/talk.raw',scene(talk*2,lambda:.4,snr)); save(f'{d}/others.raw',scene(others*2,lambda:.3,snr))
-    man.write(f'{d} {v}/{name}/snr{snr}\n')
+    save(f'{d}/talk.raw',scene(talk*2,lambda:.4,sn())); save(f'{d}/others.raw',scene(others*2,lambda:.3,sn()))
+    man.write(f'{d} {v}/{name}/{int(base)}wpm\n')

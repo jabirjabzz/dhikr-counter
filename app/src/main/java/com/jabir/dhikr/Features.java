@@ -51,7 +51,7 @@ final class Features {
     private final float[] ringLv = new float[2 * DELTA + 1];
     private long n = 0;
     private double[] bandNoise;
-    private static final double FLOOR = 0.003;
+    private static final double FLOOR = 0.003, NB = 1.5;
 
     /** Live use: starts from the voice level and tone learnt in teaching, then adapts slowly. */
     Features(double startPeak, double[] startMean) {
@@ -94,21 +94,41 @@ final class Features {
         return tot / MEL;
     }
 
+    private static final int BLOCK = 94, BLOCKS = 4;
+    private double[] smooth;
+    private double[][] low;
+
+    /** Background level per band = the quietest moment of the last 6 seconds, so speech is never taken for noise. */
+    private void trackNoise() {
+        if (smooth == null) { smooth = melE.clone(); low = new double[BLOCKS][]; }
+        int b = (int) (n / BLOCK % BLOCKS);
+        if (n % BLOCK == 0) low[b] = null;
+        for (int m = 0; m < MEL; m++) smooth[m] += 0.25 * (melE[m] - smooth[m]);
+        if (low[b] == null) low[b] = smooth.clone();
+        for (int m = 0; m < MEL; m++) {
+            low[b][m] = Math.min(low[b][m], smooth[m]);
+            double lo = low[b][m];
+            for (double[] x : low) if (x != null) lo = Math.min(lo, x[m]);
+            bandNoise[m] = Math.min(lo * NB, peak * 0.05);
+        }
+    }
+
     private void frame(Sink out) {
         double e = melEnergies();
         if (noise < 0) noise = e;
         // Noise floor drops quickly and climbs slowly (about 1.5 dB a second).
         noise = e < noise ? 0.7 * noise + 0.3 * e : noise * 1.0055;
         if (adapt) {
-            if (e > peak) peak = 0.5 * peak + 0.5 * e;
+            // Rise slowly (about a second to follow a louder voice), so a buzz, cough or knock cannot make
+            // the app deaf to normal recitation afterwards.
+            if (e > peak) peak = Math.min(e, peak * 1.035);
             else peak = Math.max(peak * 0.9985, Math.min(noise * 300, peak));
         }
         boolean speech = e > peak * 0.02;
 
         // Steady background sound (fan, AC, road) is tracked per pitch band and removed.
         if (bandNoise == null) bandNoise = melE.clone();
-        if (adapt) for (int m = 0; m < MEL; m++)
-            bandNoise[m] = melE[m] < bandNoise[m] ? 0.9 * bandNoise[m] + 0.1 * melE[m] : bandNoise[m] * 1.002;
+        if (adapt) trackNoise();
         double floor = peak * FLOOR;
         double[] c = ring[(int) (n % ring.length)];
         for (int k = 0; k < CEP; k++) {

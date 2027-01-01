@@ -82,17 +82,17 @@ const N=window.Native,$=s=>document.querySelector(s),main=$('#main');
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt=n=>Math.round(n).toLocaleString('en-US');
 const SUGGEST=[['SubhanAllah',33],['Alhamdulillah',33],['Allahu Akbar',34],['La ilaha illallah',100],['Astaghfirullah',100],['Salawat',100],['SubhanAllahi wa bihamdihi',100]];
-let S={list:[],active:0},cur=0,view='count',filter=0,span='week',edit=null,teach=null,toastT;
+let S={list:[],active:0},cur=0,view='count',filter=0,span='week',edit=null,teach=null,targeting=false,toastT;
 const live=()=>S.list.filter(d=>!d.deleted),item=id=>S.list.find(d=>d.id===id);
 function load(){S=JSON.parse(N.state());const l=live();if(S.active&&item(S.active))cur=S.active;if(!l.some(d=>d.id===cur))cur=l.length?l[0].id:0}
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('on'),4500)}
 function halt(){if(S.active){N.stop();S.active=0}}
 function go(v){$('#toast').classList.remove('on');view=v;draw();main.scrollTop=0}
 function draw(){
-  $('#nav').style.display=edit||teach?'none':'';
+  $('#nav').style.display=edit||teach||targeting?'none':'';
   document.querySelectorAll('nav button').forEach(b=>b.dataset.v===view?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   N.keepOn(!!teach||(view==='count'&&!!S.active));
-  if(teach)drawTeach();else if(edit)drawEdit();else if(view==='insights')drawInsights();else if(view==='list')drawList();else drawCount();
+  if(teach)drawTeach();else if(edit)drawEdit();else if(targeting)drawTarget();else if(view==='insights')drawInsights();else if(view==='list')drawList();else drawCount();
 }
 const on=(s,f)=>{const e=$(s);if(e)e.onclick=f};
 
@@ -105,10 +105,11 @@ function drawCount(){
   <button class="ringbox" id="ring" aria-label="Count one by tap"><svg viewBox="0 0 320 320"><circle class="halo" id="halo" cx="160" cy="160" r="112"/>${beads}<text class="sub" x="160" y="104" id="loop"></text><text class="big" x="160" y="184" id="n"></text><text class="sub" x="160" y="216" id="of"></text></svg></button>
   <p class="status" id="status" role="status"></p>
   <div class="ctl"><button class="step" id="minus" aria-label="Take one back">−1</button><button id="listen"></button><button class="step" id="plus" aria-label="Count one by tap">+1</button></div>
-  <div class="under"><button class="link" id="new">Start again from 0</button></div></div>`;
+  <div class="under"><button class="link" id="tgt"></button><button class="link" id="new">Start again from 0</button></div></div>`;
   on('#pick',()=>go('list'));
+  on('#tgt',()=>{targeting=true;draw();main.scrollTop=0});
   on('#ring',()=>{if(!S.active)tap(1)});on('#plus',()=>tap(1));on('#minus',()=>tap(-1));
-  on('#listen',()=>{if(S.active)N.stop();else if(!d.taught)startTeach(cur);else{N.used(cur);N.listen(cur)}});
+  on('#listen',()=>{if(S.active)N.stop();else if(!d.taught)startTeach(cur);else{$('#toast').classList.remove('on');N.used(cur);N.listen(cur)}});
   let sure=0;on('#new',e=>{if(!d.round)return;if(!sure){sure=1;e.target.textContent='Tap again to start from 0';setTimeout(()=>{sure=0;const b=$('#new');if(b)b.textContent='Start again from 0'},3000);return}N.newRound(cur);load();draw();toast('New round started. Earlier counts stay in Insights.')});
   paint();
 }
@@ -118,12 +119,13 @@ function paint(){
   const n=d.round,lit=n?((n-1)%33)+1:0,t=d.target;
   $('#n').textContent=n;$('#n').style.fontSize=n>99999?'46px':n>9999?'56px':n>999?'64px':'';
   $('#loop').textContent=n>33?'Loop '+Math.ceil(n/33):'';
-  $('#of').textContent=!t?'no target':n>=t&&n%t===0?(n===t?'target reached':(n/t)+' times '+t):n>t?'target '+t+' × '+Math.floor(n/t)+' done':'of '+t;
+  $('#of').textContent=!t?'no target':n>t?t+' reached, still counting':n===t?'target reached':'of '+t;
+  $('#tgt').textContent=t?'Target '+t+', change':'Set a target';
   document.querySelectorAll('.b').forEach((b,i)=>b.classList.toggle('on',i<lit));
   const L=$('#listen'),st=$('#status'),a=!!S.active;
   L.className=a?'stop primary':'primary';L.textContent=a?'Stop listening':d.taught?(n?'Listen and continue':'Listen'):'Teach my voice';
   st.className='status small '+(a?(S.blocked?'bad':'live'):'dim');
-  st.textContent=a?(S.blocked?'Not counting: a call or another app is using the microphone.':'Listening. You can turn the screen off.'):d.taught?'Counts are saved. Listen to count by voice, or tap.':'Tap to count now. To count by voice, teach the app how you say it.';
+  st.textContent=a?(S.blocked?'Not counting: a call or another app is using the microphone.':'Listening. You can turn the screen off.'):d.taught?'Counts are saved. Listen to count by voice, or tap.':'Tap to count now. To count by voice, teach the app how you say it (10 times, once only).';
   if(!a)$('#halo').style.opacity=0;
 }
 
@@ -155,29 +157,40 @@ function drawEdit(){
 }
 
 /* ---------- teach ---------- */
-function startTeach(id){halt();N.teachBegin();teach={id,takes:0,rec:false,busy:false,heard:null,bad:false};draw();main.scrollTop=0}
+function startTeach(id){halt();N.teachBegin();teach={id,rec:false,busy:false,heard:null};draw();main.scrollTop=0}
 function drawTeach(){
-  const t=teach,d=item(t.id),second=t.takes>=3;let h=`<h1>Teach: ${esc(d.name)}</h1>`;
+  const t=teach,d=item(t.id);let h=`<h1>Teach: ${esc(d.name)}</h1>`;
   if(t.heard!==null&&!t.rec&&!t.busy){
-    h+=t.exact?`<p>I heard all 10. The app now knows how you say it.</p><button class="primary wide" id="keep">Save</button><button class="plain wide" id="again">Record the ten again</button>`
-      :`<p>You said it 10 times, but I heard ${t.heard}. Record the ten again in a quieter place, the way you normally say it.</p><button class="primary wide" id="again">Record the ten again</button><button class="plain wide" id="restart">Start teaching from the beginning</button><button class="link wide" id="keep">Save anyway</button>`;
+    h+=t.exact?`<p>I heard all 10. The app now knows how you say it.</p><button class="primary wide" id="keep">Save</button><button class="plain wide" id="again">Record again</button>`
+      :t.heard?`<p>I expected 10, but I heard ${t.heard}. If you lost count, just record again. If you are sure it was 10, hold the phone a little closer.</p><button class="primary wide" id="again">Record again</button><button class="plain wide" id="keep">Save anyway</button>`
+      :`<p>I could not find a phrase that repeats 10 times. Hold the phone closer and say only this dhikr, 10 times.</p><button class="primary wide" id="again">Record again</button>`;
+    h+=`<button class="link wide" id="wav">Save this recording to Downloads</button>`;
   }else{
-    h+=second?`<p><b>Step 2 of 2.</b> Press Record, say it exactly <b>10 times</b> at your normal speed, then press Done.</p>`
-      :`<p><b>Step 1 of 2.</b> Press Record, say it <b>once</b>, then press Done. Do this 3 times.</p><div class="dots">${[0,1,2].map(i=>`<i class="${i<t.takes?'on':''}"></i>`).join('')}</div>`;
-    if(t.bad)h+='<p style="color:var(--bad)">I could not hear that clearly. Say it a little closer to the phone.</p>';
-    h+=`<div class="meter"><i id="lv"></i></div><button class="primary wide" id="rec" ${t.busy?'disabled':''}>${t.busy?'Learning…':t.rec?'Done':'Record'}</button>`;
-    h+='<p class="dim small" style="margin-top:16px">Use the same voice, soft or loud, that you will use when reciting. The recording is not saved and never leaves your phone.</p>';
+    h+=`<p>Press Record, say it exactly <b>10 times</b> the way you always recite, at your normal speed, then press Done.</p><p class="dim">Count on your fingers so it is exactly 10. Do not say anything else.</p>
+    <div class="meter"><i id="lv"></i></div><button class="primary wide" id="rec" ${t.busy?'disabled':''}>${t.busy?'Learning, a few seconds…':t.rec?'Done':'Record'}</button>
+    <p class="dim small" style="margin-top:16px">The recording never leaves your phone, and it is not kept unless you save it yourself.</p>`;
   }
   h+='<button class="link wide" id="x">Cancel</button>';main.innerHTML=h;
   on('#x',()=>{N.teachCancel();teach=null;draw()});
-  on('#rec',()=>{if(!t.rec){t.bad=false;N.teachRecord(second?240:25)}else{t.rec=false;t.busy=true;draw();if(second)N.teachCheck(10);else N.teachTake()}});
-  on('#again',()=>{t.heard=null;draw()});on('#restart',()=>startTeach(t.id));
+  on('#rec',()=>{if(!t.rec)N.teachRecord(240);else{t.rec=false;t.busy=true;draw();N.teachCheck(10)}});
+  on('#again',()=>{t.heard=null;draw()});
+  on('#wav',()=>{const n=N.teachSaveRecording();toast(n?'Saved in Downloads: '+n:'Could not save the recording.')});
   on('#keep',()=>{if(N.teachSave(t.id)){cur=t.id;N.used(cur);teach=null;load();go('count');toast('Saved. Press Listen and start.')}else toast('Could not save. Try again.')});
 }
 window.onTeach=r=>{const t=teach;if(!t)return;
   if('recording' in r){t.rec=r.recording;if(!r.recording)toast('The microphone is busy in another app.')}
-  else{t.busy=false;if('heard' in r){t.heard=r.heard;t.exact=r.exact}else if(r.takes<0)t.bad=true;else t.takes=r.takes}
+  else{t.busy=false;t.heard=r.heard;t.exact=r.exact}
   draw()};
+
+/* ---------- target ---------- */
+function drawTarget(){
+  const d=item(cur),set=n=>{N.save(d.id,d.name,n,d.sens);d.target=n;targeting=false;load();draw();toast(n?'Target is now '+n+'. Counting carries on after it.':'No target. It just keeps counting.')};
+  main.innerHTML=`<h1>Target for ${esc(d.name)}</h1><p class="dim">The phone vibrates at the target and keeps counting after it.</p><div class="chips">${[33,34,99,100,300,500,1000].map(n=>`<button data-k="${n}">${n}</button>`).join('')}<button data-k="0">No target</button></div>
+  <label class="field"><span>Or type any number</span><input id="tn" type="number" inputmode="numeric" min="1" max="100000" value="${d.target||''}"></label><button class="primary wide" id="ts">Save</button><button class="plain wide" id="tc">Cancel</button>`;
+  main.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>set(+b.dataset.k));
+  on('#tc',()=>{targeting=false;draw()});
+  on('#ts',()=>{const n=parseInt($('#tn').value);if(!(n>0)){toast('Type a number first.');return}set(Math.min(100000,n))});
+}
 
 /* ---------- insights ---------- */
 const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -223,12 +236,12 @@ function drawInsights(){
 }
 
 /* ---------- from Android ---------- */
-window.onCount=(id,n)=>{const d=item(id);if(d)d.round=n;if(view==='count'&&!edit&&!teach){if(id!==cur){cur=id;draw()}else paint()}};
-window.onChange=()=>{load();if(!edit&&!teach)draw()};
+window.onCount=(id,n)=>{const d=item(id);if(d)d.round=n;if(view==='count'&&!edit&&!teach&&!targeting){if(id!==cur){cur=id;draw()}else paint()}};
+window.onChange=()=>{load();if(!edit&&!teach&&!targeting)draw()};
 window.onMessage=toast;
 window.onLevel=l=>{const m=$('#lv');if(m)m.style.transform=`scaleX(${teach&&teach.rec?l:0})`;const h=$('#halo');if(h&&S.active){h.style.opacity=.25+l*.75;h.setAttribute('r',104+l*16)}};
 window.onHide=()=>{if(teach&&teach.rec){N.teachCancel();teach=null;draw()}};
-window.onBack=()=>{if(teach){N.teachCancel();teach=null;draw()}else if(edit){edit=null;draw()}else if(view!=='count')go('count');else N.leave()};
+window.onBack=()=>{if(teach){N.teachCancel();teach=null;draw()}else if(edit){edit=null;draw()}else if(targeting){targeting=false;draw()}else if(view!=='count')go('count');else N.leave()};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{load();go(b.dataset.v)});
 load();draw();window.ready=true;
 </script></body></html>

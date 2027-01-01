@@ -38,7 +38,7 @@ final class Voice {
         v.peak = all.peak;
         v.mean = all.mean;
         List<float[]> f = new ArrayList<>();
-        List<Boolean> sp = new ArrayList<>();
+        List<Integer> sp = new ArrayList<>();
         v.stream(pcm, len, f, sp);
         out.seconds = f.size() * (double) Features.HOP / Features.RATE;
         v.templates.add(f.toArray(new float[0][]));
@@ -67,21 +67,23 @@ final class Voice {
 
     private static final class Find { List<Matcher.Hit> hits; double score, room, high; }
 
-    private static Find search(List<float[]> f, List<Boolean> sp, float[] scale, int n) {
-        int a = sp.indexOf(true), b = sp.lastIndexOf(true);
+    private static Find search(List<float[]> f, List<Integer> sp, float[] scale, int n) {
+        int a = 0, b = sp.size() - 1;
+        while (a < b && sp.get(a) == 0) a++;
+        while (b > a && sp.get(b) == 0) b--;
         if (a < 0 || b - a < 10 * n) return null;
         double period = (b - a) / (double) n;
         // Long phrases are searched at a coarser time step to stay quick.
         int step = (int) Math.max(1, Math.floor(period / 32));
         List<float[]> g = new ArrayList<>();
-        List<Boolean> gs = new ArrayList<>();
+        List<Integer> gs = new ArrayList<>();
         int speech = 0;
         for (int i = 0; i + step <= f.size(); i += step) {
             float[] m = new float[Features.DIM];
-            int s = 0;
-            for (int j = 0; j < step; j++) { if (sp.get(i + j)) s++; for (int k = 0; k < m.length; k++) m[k] += f.get(i + j)[k] / step; }
+            int s = 0, loud = 0;
+            for (int j = 0; j < step; j++) { if (sp.get(i + j) > 0) s++; if (sp.get(i + j) > 1) loud++; for (int k = 0; k < m.length; k++) m[k] += f.get(i + j)[k] / step; }
             g.add(m);
-            gs.add(s * 2 >= step);
+            gs.add(loud * 2 >= step ? 2 : s * 2 >= step ? 1 : 0);
             if (s * 2 >= step) speech++;
         }
         double p = period / step, a0 = a / (double) step;
@@ -102,7 +104,7 @@ final class Voice {
                         for (Matcher.Hit x : h) {
                             cost += x.cost / n;
                             mean += (x.end - x.start + 1) / (double) n;
-                            for (long i = x.start; i <= x.end && i < gs.size(); i++) if (i >= 0 && gs.get((int) i)) left--;
+                            for (long i = x.start; i <= x.end && i < gs.size(); i++) if (i >= 0 && gs.get((int) i) > 0) left--;
                         }
                         for (Matcher.Hit x : h) var += Math.pow((x.end - x.start + 1) / mean - 1, 2) / n;
                         Find r = new Find();
@@ -196,9 +198,9 @@ final class Voice {
     private static final double EDGE = 0.05;
     private static final double LEFT = 0.6, EXPECT = 0.6, CAP = 0.84, WP = 1;
 
-    private void stream(short[] pcm, int len, final List<float[]> f, final List<Boolean> sp) {
+    private void stream(short[] pcm, int len, final List<float[]> f, final List<Integer> sp) {
         new Features(peak, mean).push(pcm, len, new Features.Sink() {
-            public void frame(float[] x, boolean s, float l) { f.add(x); sp.add(s); }
+            public void frame(float[] x, int s, float l) { f.add(x); sp.add(s); }
         });
     }
 
@@ -212,7 +214,7 @@ final class Voice {
             Matcher m = new Matcher(rest, scale, 0, 0);
             own[i] = 9;
             int a = (int) Math.max(0, hits.get(i).start - 4), b = (int) Math.min(f.size() - 1, hits.get(i).end + 4);
-            for (int j = a; j <= b; j++) { m.step(f.get(j), true); own[i] = Math.min(own[i], m.lastEndCost()); }
+            for (int j = a; j <= b; j++) { m.step(f.get(j), 2); own[i] = Math.min(own[i], m.lastEndCost()); }
         }
         java.util.Arrays.sort(own);
         return own[Math.max(0, n - 2)];
@@ -236,9 +238,9 @@ final class Voice {
         return o;
     }
 
-    private List<Matcher.Hit> run(List<float[]> f, List<Boolean> sp, float lim) { return run(templates, scale, f, sp, lim); }
+    private List<Matcher.Hit> run(List<float[]> f, List<Integer> sp, float lim) { return run(templates, scale, f, sp, lim); }
 
-    private static List<Matcher.Hit> run(List<float[][]> templates, float[] scale, List<float[]> f, List<Boolean> sp, float lim) {
+    private static List<Matcher.Hit> run(List<float[][]> templates, float[] scale, List<float[]> f, List<Integer> sp, float lim) {
         Matcher m = new Matcher(templates, scale, lim, 0);
         List<Matcher.Hit> out = new ArrayList<>();
         for (int i = 0; i < f.size(); i++) { Matcher.Hit h = m.step(f.get(i), sp.get(i)); if (h != null) out.add(h); }

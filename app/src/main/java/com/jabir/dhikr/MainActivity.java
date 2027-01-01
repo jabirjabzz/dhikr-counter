@@ -87,6 +87,8 @@ public final class MainActivity extends Activity {
 
         @JavascriptInterface public void newRound(long id) { store.set(id, "round", 0); }
 
+        @JavascriptInterface public void clearToday(long id) { store.clearToday(id); }
+
         @JavascriptInterface public void remove(long id, boolean gone) { store.set(id, "deleted", gone ? 1 : 0); }
 
         @JavascriptInterface public int tap(long id, int delta) {

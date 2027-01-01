@@ -71,6 +71,14 @@ final class Store extends SQLiteOpenHelper {
         return round(id);
     }
 
+    /** Removes everything counted today for one dhikr and sets its round to 0. */
+    synchronized void clearToday(long id) {
+        Calendar c = Calendar.getInstance();
+        String day = String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+        getWritableDatabase().delete("counts", "dhikr=? AND day=?", new String[]{"" + id, day});
+        set(id, "round", 0);
+    }
+
     synchronized int round(long id) { return number("SELECT round FROM dhikr WHERE id=?", id); }
     synchronized int target(long id) { return number("SELECT target FROM dhikr WHERE id=?", id); }
     synchronized int sens(long id) { return number("SELECT sens FROM dhikr WHERE id=?", id); }
@@ -128,10 +136,10 @@ final class Store extends SQLiteOpenHelper {
         return out;
     }
 
-    private File voiceFile(long id) { return new File(dir, "voice2-" + id + ".bin"); }
+    private File voiceFile(long id) { return new File(dir, "voice3-" + id + ".bin"); }
 
     void saveVoice(long id, Voice v) throws IOException {
-        File tmp = new File(dir, "voice2-" + id + ".tmp");
+        File tmp = new File(dir, "voice3-" + id + ".tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) { v.write(o); }
         if (!tmp.renameTo(voiceFile(id))) throw new IOException("could not save");
     }

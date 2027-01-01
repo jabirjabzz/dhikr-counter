@@ -37,17 +37,19 @@ final class Features {
 
     private static double mel(double f) { return 2595 * Math.log10(1 + f / 700); }
 
-    interface Sink { void frame(float[] feat, boolean speech, float level); }
+    /** sound: 0 = quiet, 1 = some sound, 2 = about as loud as your reciting voice. */
+    interface Sink { void frame(float[] feat, int sound, float level); }
 
     // ---- streaming state ----
     private final short[] buf = new short[WIN];
     private int filled = 0;
     private final double[] re = new double[WIN], im = new double[WIN], melE = new double[MEL];
-    private double peak, noise = -1;
+    private double peak, taughtPeak, noise = -1;
+    private static final double LOUD = 0.05, LOW = 0.05;
     private final double[] mean = new double[CEP];
     private final boolean adapt;
     private final double[][] ring = new double[2 * DELTA + 1][CEP];
-    private final boolean[] ringSp = new boolean[2 * DELTA + 1];
+    private final int[] ringSp = new int[2 * DELTA + 1];
     private final float[] ringLv = new float[2 * DELTA + 1];
     private long n = 0;
     private double[] bandNoise;
@@ -55,7 +57,7 @@ final class Features {
 
     /** Live use: starts from the voice level and tone learnt in teaching, then adapts slowly. */
     Features(double startPeak, double[] startMean) {
-        peak = startPeak;
+        peak = taughtPeak = startPeak;
         System.arraycopy(startMean, 0, mean, 0, CEP);
         adapt = true;
     }
@@ -123,8 +125,10 @@ final class Features {
             // the app deaf to normal recitation afterwards.
             if (e > peak) peak = Math.min(e, peak * 1.035);
             else peak = Math.max(peak * 0.9985, Math.min(noise * 300, peak));
+            // Never become so sensitive that room noise starts to look like a voice.
+            peak = Math.max(peak, taughtPeak * LOW);
         }
-        boolean speech = e > peak * 0.02;
+        boolean speech = e > peak * 0.02, loud = e > peak * LOUD;
 
         // Steady background sound (fan, AC, road) is tracked per pitch band and removed.
         if (bandNoise == null) bandNoise = melE.clone();
@@ -137,7 +141,7 @@ final class Features {
             c[k] = s;
         }
         if (adapt && speech) for (int k = 0; k < CEP; k++) mean[k] += 0.0015 * (c[k] - mean[k]);
-        ringSp[(int) (n % ring.length)] = speech;
+        ringSp[(int) (n % ring.length)] = loud ? 2 : speech ? 1 : 0;
         ringLv[(int) (n % ring.length)] = (float) Math.min(1, Math.max(0, (Math.log10(e / 1e4)) / 6));
         n++;
         if (n < ring.length) return;
@@ -197,7 +201,7 @@ final class Features {
             fixed.bandNoise[m] = Math.min(v[v.length / 10], pk * 0.05);
         }
         fixed.push(pcm, len, new Sink() {
-            public void frame(float[] f, boolean s, float l) { fs.add(f); }
+            public void frame(float[] f, int s, float l) { fs.add(f); }
         });
         a = Math.max(0, a - DELTA);
         b = Math.min(fs.size() - 1, b - DELTA);

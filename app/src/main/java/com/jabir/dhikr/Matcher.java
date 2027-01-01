@@ -9,7 +9,7 @@ import java.util.List;
  * than the taught one, and two counted repetitions can never overlap.
  */
 final class Matcher {
-    static final class Hit { long start, end; float cost; }
+    static final class Hit { long start, end; float cost, back; }
 
     private static final float INF = 1e9f;
     /** Extra tolerance while the counting is in a steady rhythm. */
@@ -21,7 +21,10 @@ final class Matcher {
     private static final float SURE = 0.88f;
     /** Taught examples, and after them up to LIVE recent clear repetitions from this session. */
     private int K;
-    private final int taught;
+    private final int taught, anti;
+    private final float[] backs = new float[2048];
+    /** A real repetition must fit this much better than the backwards examples. */
+    private static final float ORDER = 0.82f;
     private int learnt = 0;
     private final float[][] heard = new float[2048][];
     private final float[][][] tpl;
@@ -35,7 +38,7 @@ final class Matcher {
     private int candLen;
     private boolean ended = false;
     private float lastEnd = 9;
-    private final boolean[] speech = new boolean[4096];
+    private final byte[] speech = new byte[4096];
     private final float[] q = new float[Features.DIM];
     // rhythm of the last counts, used to recover a weak one in the middle of a steady run
     private final long[] ends = new long[4];
@@ -46,13 +49,23 @@ final class Matcher {
     Matcher(List<float[][]> templates, float[] scale, float limit, int follow) {
         LIVE = follow;
         K = taught = templates.size();
-        int M = K + LIVE;
+        anti = taught + LIVE;
+        int M = anti + Math.min(3, taught);
         tpl = new float[M][][];
         d = new float[M][4][]; c = new float[M][4][]; s = new long[M][4][];
         for (int k = 0; k < K; k++) {
             float[][] a = templates.get(k);
             tpl[k] = new float[a.length][Features.DIM];
             for (int i = 0; i < a.length; i++) for (int j = 0; j < Features.DIM; j++) tpl[k][i][j] = a[i][j] * scale[j];
+            blank(k);
+        }
+        // The same examples played backwards: speech sounds in a wrong order. Noise and other talk fit these
+        // about as well as the real ones, your dhikr does not.
+        for (int k = anti; k < M; k++) {
+            float[][] a = tpl[(k - anti) * taught / (M - anti)];
+            tpl[k] = new float[a.length][Features.DIM];
+            for (int i = 0; i < a.length; i++) for (int j = 0; j < Features.DIM; j++)
+                tpl[k][i][j] = j < Features.CEP ? a[a.length - 1 - i][j] : -a[a.length - 1 - i][j];
             blank(k);
         }
         this.scale = scale;
@@ -85,15 +98,17 @@ final class Matcher {
     float lastEndCost() { return lastEnd; }
 
     /** Feed one frame. Returns a hit when a repetition has just been confirmed, otherwise null. */
-    Hit step(float[] f, boolean isSpeech) {
-        speech[(int) (t % speech.length)] = isSpeech;
+    Hit step(float[] f, int sound) {
+        speech[(int) (t % speech.length)] = (byte) sound;
         for (int j = 0; j < q.length; j++) q[j] = f[j] * scale[j];
         heard[(int) (t % heard.length)] = q.clone();
         int now = (int) (t & 3), p1 = (int) ((t + 3) & 3), p2 = (int) ((t + 2) & 3), p3 = (int) ((t + 1) & 3);
         lastEnd = 9;
         float lim = inRhythm() ? limit * RHYTHM : limit;
 
-        for (int k = 0; k < K; k++) {
+        float back = 9;
+        for (int k = 0; k < tpl.length; k++) {
+            if (tpl[k] == null) continue;
             float[][] T = tpl[k];
             int L = T.length;
             float[] D = d[k][now], D1 = d[k][p1], D2 = d[k][p2], D3 = d[k][p3];
@@ -126,6 +141,7 @@ final class Matcher {
                 D[i] = best; S[i] = st;
             }
             float cost = D[L] / L;
+            if (k >= anti) { back = Math.min(back, cost); continue; }
             if (cost < lastEnd) lastEnd = cost;
             if (cost <= lim && (cand == null || cost < cand.cost) && t - S[L] >= MIN_LEN * L && voiced(S[L], t)) {
                 if (cand == null) cand = new Hit();
@@ -133,6 +149,7 @@ final class Matcher {
                 candLen = (int) (t - S[L] + 1);
             }
         }
+        backs[(int) (t % backs.length)] = back;
         t++;
         return settle();
     }
@@ -148,8 +165,12 @@ final class Matcher {
         cand = null;
         // The next repetition may begin only after this one (tiny overlap allowed for run-together speech).
         blockedTo = h.end - Math.max(2, candLen / 10);
-        for (int k = 0; k < K; k++) for (int g = 0; g < 4; g++)
+        for (int k = 0; k < tpl.length; k++) if (tpl[k] != null) for (int g = 0; g < 4; g++)
             for (int i = 1; i < d[k][g].length; i++) if (s[k][g][i] <= blockedTo) d[k][g][i] = INF;
+        h.back = 9;
+        long len = h.end - h.start + 1;
+        for (long i = Math.max(0, h.end - len / 3); i < Math.min(t, h.end + len / 3); i++) h.back = Math.min(h.back, backs[(int) (i % backs.length)]);
+        if (!ended && h.cost > h.back * ORDER) return null;
         learn(h);
         ends[nEnds++ % ends.length] = h.end;
         return h;
@@ -175,8 +196,8 @@ final class Matcher {
     }
 
     private boolean voiced(long a, long b) {
-        int n = 0, v = 0;
-        for (long i = Math.max(a, b - speech.length + 1); i <= b; i++) { n++; if (speech[(int) (i % speech.length)]) v++; }
-        return n > 0 && v >= 0.4 * n;
+        int n = 0, v = 0, loud = 0;
+        for (long i = Math.max(a, b - speech.length + 1); i <= b; i++) { n++; int x = speech[(int) (i % speech.length)]; if (x > 0) v++; if (x > 1) loud++; }
+        return n > 0 && v >= 0.4 * n && loud >= 0.2 * n;
     }
 }

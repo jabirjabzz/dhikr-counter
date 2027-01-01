@@ -88,9 +88,9 @@ public final class CounterService extends Service {
             Features f = new Features(v.peak, v.mean);
             final float[] level = {0};
             Features.Sink sink = new Features.Sink() {
-                public void frame(float[] x, boolean speech, float l) {
+                public void frame(float[] x, int sound, float l) {
                     level[0] = Math.max(level[0], l);
-                    if (m.step(x, speech) != null && worker == me) bump(id, true);
+                    if (m.step(x, sound) != null && worker == me) bump(id, true);
                 }
             };
             short[] buf = new short[1600];

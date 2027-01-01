@@ -21,12 +21,12 @@ Measured on computer-made Arabic voices, not on real recitation. The voices were
 
 | How it was recited | Counted wrong, of 1,155 |
 |---|---|
-| Normal | 40 (3%) |
-| Slow | 26 (2%) |
-| No pause at all | 139 (12%) |
-| Very fast | 178 (15%) |
+| Normal | 41 (4%) |
+| Slow | 33 (3%) |
+| No pause at all | 96 (8%) |
+| Very fast | 131 (11%) |
 
-Other dhikrs are sometimes counted, so select the right one before listening.
+Room noise, knocks and other people talking, played for nearly 3 hours: 1 to 4 false counts. Other dhikrs are sometimes counted, so select the right one before listening.
 
 To repeat it: `tools/make_test_audio.py 22` (needs espeak-ng, numpy, scipy), then compile `tools/CountTest.java` with `Features`, `Matcher` and `Voice`.
 

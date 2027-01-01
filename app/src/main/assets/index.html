@@ -147,9 +147,10 @@ function drawEdit(){
   main.innerHTML=`<h1>${e.id?'Edit dhikr':'New dhikr'}</h1><label class="field"><span>Name</span><input id="nm" maxlength="60" value="${esc(e.name)}"></label>
   <label class="field"><span>Target (phone vibrates each time you reach it, 0 for none)</span><input id="tg" type="number" inputmode="numeric" min="0" max="100000" value="${e.target}"></label>
   ${e.id&&e.taught?`<label class="field" style="margin:0"><span>Voice counting</span></label><select id="sn"><option value="-1">Stricter: it counts things I did not say</option><option value="0">Normal</option><option value="1">More sensitive: it misses some</option></select>`:''}
-  <button class="primary wide" id="ok">Save</button><button class="plain wide" id="no">Cancel</button>${e.id?'<button class="link wide" id="rm">Remove this dhikr</button>':''}`;
+  <button class="primary wide" id="ok">Save</button><button class="plain wide" id="no">Cancel</button>${e.id?'<button class="link wide" id="ct">Clear today\'s counts</button><button class="link wide" id="rm">Remove this dhikr</button>':''}`;
   if($('#sn'))$('#sn').value=e.sens;
   on('#no',()=>{edit=null;draw()});
+  let sure=0;on('#ct',x=>{if(!sure){sure=1;x.target.textContent='Tap again to delete today\'s counts for good';return}N.clearToday(e.id);edit=null;load();draw();toast('Today\'s counts for '+e.name+' are cleared.')});
   on('#rm',()=>{if(S.active===e.id)N.stop();N.remove(e.id,true);edit=null;load();draw();toast('Removed. You can bring it back below.')});
   on('#ok',()=>{const nm=$('#nm').value.trim();if(!nm){toast('Enter a name first.');return}
     const id=N.save(e.id,nm,Math.min(100000,Math.max(0,parseInt($('#tg').value)||0)),$('#sn')?+$('#sn').value:e.sens||0);

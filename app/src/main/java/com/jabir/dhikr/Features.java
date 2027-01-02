@@ -45,7 +45,8 @@ final class Features {
     private int filled = 0;
     private final double[] re = new double[WIN], im = new double[WIN], melE = new double[MEL];
     private double peak, taughtPeak, noise = -1;
-    private static final double LOUD = 0.05, LOW = 0.05;
+    private static final double LOUD = 0.02, LOW = 0.05, HEAR = 0.008, FALL = 0.97, NEAR = 0.3;
+    private double near;
     private final double[] mean = new double[CEP];
     private final boolean adapt;
     private final double[][] ring = new double[2 * DELTA + 1][CEP];
@@ -96,6 +97,18 @@ final class Features {
         return tot / MEL;
     }
 
+    /** Average band energy of the self-test noise at loudness 1, used to match it to a voice level. */
+    static double noiseGain() {
+        Features p = new Features(1);
+        java.util.Random r = new java.util.Random(3);
+        double low = 0, sum = 0;
+        for (int k = 0; k < 20; k++) {
+            for (int i = 0; i < WIN; i++) { low = 0.96 * low + r.nextGaussian() * 0.28; p.buf[i] = (short) (1000 * (low + 0.25 * r.nextGaussian())); }
+            sum += p.melEnergies() / 1e6 / 20;
+        }
+        return sum;
+    }
+
     private static final int BLOCK = 94, BLOCKS = 4;
     private double[] smooth;
     private double[][] low;
@@ -128,12 +141,14 @@ final class Features {
             // Never become so sensitive that room noise starts to look like a voice.
             peak = Math.max(peak, taughtPeak * LOW);
         }
-        boolean speech = e > peak * 0.02, loud = e > peak * LOUD;
+        boolean speech = e > peak * HEAR, loud = e > peak * LOUD;
 
         // Steady background sound (fan, AC, road) is tracked per pitch band and removed.
         if (bandNoise == null) bandNoise = melE.clone();
         if (adapt) trackNoise();
-        double floor = peak * FLOOR;
+        // Level of the repetition being said now, so soft and loud ones give the same fingerprint.
+        near = Math.max(peak * NEAR, Math.min(peak, Math.max(e, near * FALL)));
+        double floor = near * FLOOR;
         double[] c = ring[(int) (n % ring.length)];
         for (int k = 0; k < CEP; k++) {
             double s = 0;

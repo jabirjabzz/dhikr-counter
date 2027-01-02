@@ -164,11 +164,11 @@ function drawTeach(){
   if(t.heard!==null&&!t.rec&&!t.busy){
     h+=t.exact?`<p>I heard all 10. The app now knows how you say it.</p><button class="primary wide" id="keep">Save</button><button class="plain wide" id="again">Record again</button>`
       :t.heard?`<p>I expected 10, but I heard ${t.heard}. If you lost count, just record again. If you are sure it was 10, hold the phone a little closer.</p><button class="primary wide" id="again">Record again</button><button class="plain wide" id="keep">Save anyway</button>`
-      :`<p>I could not find a phrase that repeats 10 times. Hold the phone closer and say only this dhikr, 10 times.</p><button class="primary wide" id="again">Record again</button>`;
+      :`<p>I could not make out 10 repetitions. Leave a tiny pause between them, hold the phone a little closer, and try again. If it fails again, save the recording below so it can be checked.</p><button class="primary wide" id="again">Record again</button>`;
     h+=`<button class="link wide" id="wav">Save this recording to Downloads</button>`;
   }else{
-    h+=`<p>Press Record, say it exactly <b>10 times</b> the way you always recite, at your normal speed, then press Done.</p><p class="dim">Count on your fingers so it is exactly 10. Do not say anything else.</p>
-    <div class="meter"><i id="lv"></i></div><button class="primary wide" id="rec" ${t.busy?'disabled':''}>${t.busy?'Learning, a few seconds…':t.rec?'Done':'Record'}</button>
+    h+=`<p>Press Record, say it exactly <b>10 times</b> the way you always recite, then press Done. Long, short, soft or loud is fine.</p><p class="dim">Count on your fingers so it is exactly 10. Do not say anything else.</p>
+    <div class="meter"><i id="lv"></i></div><button class="primary wide" id="rec" ${t.busy?'disabled':''}>${t.busy?'Learning, up to 20 seconds…':t.rec?'Done':'Record'}</button>
     <p class="dim small" style="margin-top:16px">The recording never leaves your phone, and it is not kept unless you save it yourself.</p>`;
   }
   h+='<button class="link wide" id="x">Cancel</button>';main.innerHTML=h;

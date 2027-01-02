@@ -37,8 +37,8 @@ final class Voice {
         Voice v = new Voice();
         v.peak = all.peak;
         v.mean = all.mean;
-        List<float[]> f = new ArrayList<>();
-        List<Integer> sp = new ArrayList<>();
+        final List<float[]> f = new ArrayList<>();
+        final List<Integer> sp = new ArrayList<>();
         v.stream(pcm, len, f, sp);
         out.seconds = f.size() * (double) Features.HOP / Features.RATE;
         v.templates.add(f.toArray(new float[0][]));
@@ -46,20 +46,31 @@ final class Voice {
         v.templates.clear();
 
         // Also try nearby numbers, because it is easy to lose count while teaching.
+        // Each number is searched on its own processor core, which keeps the wait short.
+        final int[] numbers = {expected, expected - 1, expected + 1, expected - 2, expected + 2};
+        final Find[] results = new Find[numbers.length];
+        Thread[] work = new Thread[numbers.length];
+        final float[] sc = v.scale;
+        for (int i = 0; i < numbers.length; i++) {
+            final int q = i;
+            work[i] = new Thread(new Runnable() { public void run() { if (numbers[q] >= 3) results[q] = search(f, sp, sc, numbers[q]); } });
+            work[i].start();
+        }
         Find best = null;
-        for (int n : new int[]{expected, expected - 1, expected + 1, expected - 2, expected + 2}) {
-            if (n < 3) continue;
-            Find x = search(f, sp, v.scale, n);
+        for (int i = 0; i < numbers.length; i++) {
+            try { work[i].join(); } catch (InterruptedException e) { return null; }
+            Find x = results[i];
             if (x == null) continue;
-            x.room -= n == expected ? 0 : EXPECT;
+            x.room -= i == 0 ? 0 : EXPECT;
             if (best == null || x.room > best.room) best = x;
         }
         if (best == null) { out.heard = 0; return v; }
         v.adopt(f, best.hits);
         double weak = v.spread(f, best.hits);
-        v.limit = (float) Math.max(0.5, Math.min(CAP, weak * (1 + AIM * Math.max(0.1, best.high - 1))));
+        v.limit = (float) Math.max(LEAST, Math.min(CAP, weak * (1 + AIM * Math.max(0.1, best.high - 1))));
         // Too loose if it finds extra ones here, but never stricter than your own weakest repetition needs.
         while (v.limit > weak * 1.01 && v.run(f, sp, v.limit).size() > best.hits.size()) v.limit -= 0.015f;
+        if (v.templates.size() > 0) v.proof(pcm, len, weak * 0.9);
         out.heard = v.run(f, sp, v.limit).size();
         out.exact = out.heard == expected;
         return v;
@@ -87,7 +98,7 @@ final class Voice {
             if (s * 2 >= step) speech++;
         }
         double p = period / step, a0 = a / (double) step;
-        List<Find> found = new ArrayList<>();
+        List<Find> found = new ArrayList<>(), part = new ArrayList<>();
         for (int rep : new int[]{n / 4, n / 2, n * 3 / 4})
             for (double size : new double[]{0.6, 0.7, 0.8, 0.9, 1.0, 1.08})
                 for (double off = -0.5; off < 0.5; off += 0.125) {
@@ -98,34 +109,52 @@ final class Voice {
                     for (float lim = 0.45f; lim <= 1.0f; lim += 0.05f) {
                         List<Matcher.Hit> h = run(one, scale, g, gs, lim);
                         if (h.size() > n) break;
-                        if (h.size() < n) continue;
-                        double cost = 0, mean = 0, var = 0;
-                        int left = speech;
-                        for (Matcher.Hit x : h) {
-                            cost += x.cost / n;
-                            mean += (x.end - x.start + 1) / (double) n;
-                            for (long i = x.start; i <= x.end && i < gs.size(); i++) if (i >= 0 && gs.get((int) i) > 0) left--;
+                        if (h.size() < n) {
+                            if (GROW > 0 && h.size() >= 3 && lim > 0.64f) part.add(rate(h, n, gs, speech, a0, b / (double) step, p));
+                            continue;
                         }
-                        for (Matcher.Hit x : h) var += Math.pow((x.end - x.start + 1) / mean - 1, 2) / n;
-                        Find r = new Find();
-                        r.score = cost + LEFT * left / Math.max(1, speech) + 0.3 * Math.sqrt(var)
-                                // The first repetition starts where the speech starts, the last ends where it ends.
-                                + EDGE * (Math.abs(h.get(0).start - a0) + Math.abs(h.get(n - 1).end - b / (double) step)) / p;
-                        r.hits = h;
+                        Find r = rate(h, n, gs, speech, a0, b / (double) step, p);
                         found.add(r);
                         break;
                     }
                 }
-        java.util.Collections.sort(found, new java.util.Comparator<Find>() {
+        java.util.Comparator<Find> byScore = new java.util.Comparator<Find>() {
             public int compare(Find x, Find y) { return Double.compare(x.score, y.score); }
-        });
+        };
+        // People say a phrase long and short, soft and loud, so one example rarely fits all ten. Start from the
+        // ones that are alike and use them to find the others, round by round.
+        java.util.Collections.sort(part, byScore);
+        List<Find> seeds = new ArrayList<>();
+        for (Find r : part) {
+            if (seeds.size() >= GROW) break;
+            boolean same = false;
+            for (Find t : seeds) if (alike(t, r, p)) same = true;
+            if (same) continue;
+            seeds.add(r);
+            List<Matcher.Hit> have = r.hits;
+            for (int round = 0; round < 5 && have.size() < n; round++) {
+                Voice v = new Voice();
+                v.scale = scale.clone();
+                v.adopt(g, have);
+                List<Matcher.Hit> more = null;
+                for (float lim = 0.55f; lim <= 1.06f; lim += 0.05f) {
+                    List<Matcher.Hit> h = v.run(g, gs, lim);
+                    if (h.size() > n) break;
+                    if (h.size() > have.size() && (more == null || h.size() > more.size())) more = h;
+                }
+                if (more == null) break;
+                have = more;
+            }
+            if (have.size() == n) found.add(rate(have, n, gs, speech, a0, b / (double) step, p));
+        }
+        java.util.Collections.sort(found, byScore);
         // Compare the best few fully: a good example leaves a wide gap between your weakest
         // repetition and the point where something else would start to count.
         Find best = null;
         List<Find> tried = new ArrayList<>();
         for (Find r : found) {
             boolean same = false;
-            for (Find t : tried) if (Math.abs(t.hits.get(1).start - r.hits.get(1).start) + Math.abs(t.hits.get(1).end - r.hits.get(1).end) < p / 10) same = true;
+            for (Find t : tried) if (alike(t, r, p)) same = true;
             if (same) continue;
             tried.add(r);
             Voice v = new Voice();
@@ -144,6 +173,34 @@ final class Voice {
         if (best != null) for (Matcher.Hit x : best.hits) { x.start *= step; x.end = x.end * step + step - 1; }
         return best;
     }
+
+    private static boolean alike(Find x, Find y, double p) {
+        if (x.hits.size() != y.hits.size()) return false;
+        double d = 0;
+        for (int i = 0; i < x.hits.size(); i++) d += Math.abs(x.hits.get(i).start - y.hits.get(i).start) + Math.abs(x.hits.get(i).end - y.hits.get(i).end);
+        return d < p / 10 * x.hits.size();
+    }
+
+    /** Lower is better: alike, nothing left over, and starting and ending where the speech does. */
+    private static Find rate(List<Matcher.Hit> h, int n, List<Integer> gs, int speech, double a0, double b0, double p) {
+        int m = h.size(), left = speech;
+        double cost = 0, mean = 0, var = 0;
+        for (Matcher.Hit x : h) {
+            cost += x.cost / m;
+            mean += (x.end - x.start + 1) / (double) m;
+            for (long i = x.start; i <= x.end && i < gs.size(); i++) if (i >= 0 && gs.get((int) i) > 0) left--;
+        }
+        for (Matcher.Hit x : h) var += Math.pow((x.end - x.start + 1) / mean - 1, 2) / m;
+        Find r = new Find();
+        r.hits = h;
+        r.score = cost + LEFT * left / Math.max(1, speech) + VARY * Math.sqrt(var);
+        if (m == n) r.score += EDGE * (Math.abs(h.get(0).start - a0) + Math.abs(h.get(n - 1).end - b0)) / p;
+        return r;
+    }
+
+    private static final double LEAST = 0.84;
+    private static final int GROW = 5;
+    private static final double VARY = 0.1;
 
     /** Keeps the repetitions that were found as examples, plus quicker copies of some of them. */
     private void adopt(List<float[]> f, List<Matcher.Hit> hits) {
@@ -196,7 +253,40 @@ final class Voice {
     private static final double AIM = 0.4, SC = 0.5;
     private static final int TRY = 3;
     private static final double EDGE = 0.05;
-    private static final double LEFT = 0.6, EXPECT = 0.6, CAP = 0.84, WP = 1;
+    private static final double LEFT = 0.6, EXPECT = 0.6, CAP = 0.86, WP = 1;
+
+    /**
+     * Self-test after teaching: room-like noise and the recording played backwards must never count.
+     * If something does, this voice is made stricter, step by step.
+     */
+    private void proof(short[] pcm, int len, double least) {
+        int n = Features.RATE * 24, back = Math.min(len, Features.RATE * 16);
+        short[] bad = new short[n + back];
+        double loud = Math.sqrt(peak / Features.noiseGain());
+        java.util.Random r = new java.util.Random(7);
+        double low = 0, swell = 0;
+        for (int i = 0; i < n; i++) {
+            // Rumble and hiss that swell like distant talk, in three loudness steps.
+            low = 0.96 * low + r.nextGaussian() * 0.28;
+            if (i % 2400 == 0) swell = 0.15 + r.nextDouble();
+            double level = i < n / 3 ? 0.3 : i < n * 2 / 3 ? 0.6 : 1;
+            bad[i] = clip((low + 0.25 * r.nextGaussian()) * swell * level * loud);
+        }
+        for (int i = 0; i < back; i++) bad[n + i] = pcm[back - 1 - i];
+        List<float[]> f = new ArrayList<>();
+        List<Integer> sp = new ArrayList<>();
+        stream(bad, bad.length, f, sp);
+        while (limit > Math.max(0.55, least) && counts(f, sp) > 0) limit -= 0.02f;
+    }
+
+    private static short clip(double x) { return (short) Math.max(-32000, Math.min(32000, x)); }
+
+    private int counts(List<float[]> f, List<Integer> sp) {
+        Matcher m = new Matcher(templates, scale, limit);
+        int c = 0;
+        for (int i = 0; i < f.size(); i++) if (m.step(f.get(i), sp.get(i)) != null) c++;
+        return c;
+    }
 
     private void stream(short[] pcm, int len, final List<float[]> f, final List<Integer> sp) {
         new Features(peak, mean).push(pcm, len, new Features.Sink() {

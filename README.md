@@ -19,16 +19,17 @@ The phone compares sound fingerprints (MFCC) of what it hears with the examples 
 ## Tested accuracy
 Measured on computer-made Arabic voices, not on real recitation. The voices were new to the app, with uneven speed and different background noise in teaching and reciting. 35 voice and phrase combinations, 33 repetitions each:
 
-| How it was recited | Counted wrong, of 1,155 |
-|---|---|
-| Normal | 41 (4%) |
-| Slow | 33 (3%) |
-| No pause at all | 96 (8%) |
-| Very fast | 131 (11%) |
+| How it was recited | Steady voice | Long/short, soft/loud, high/low mixed |
+|---|---|---|
+| Normal | 51 wrong (4%) | 181 wrong (16%) |
+| Slow | 33 (3%) | 205 (18%) |
+| No pause at all | 112 (10%) | 373 (32%) |
+| Very fast | 212 (18%) | 348 (30%) |
 
-Room noise, knocks and other people talking, played for nearly 3 hours: 1 to 4 false counts. Other dhikrs are sometimes counted, so select the right one before listening.
+Teaching with ten very different repetitions worked first time for 30 of 35 voices, and with steady ones for all 35.
+Room noise and talk: no false counts for 11 of 12 voices tested, 11 in 5 minutes of sound for the other one. Other dhikrs are sometimes counted, so select the right one before listening.
 
-To repeat it: `tools/make_test_audio.py 22` (needs espeak-ng, numpy, scipy), then compile `tools/CountTest.java` with `Features`, `Matcher` and `Voice`.
+To repeat it: `tools/make_test_audio.py 22` (steady) or `tools/make_varied_audio.py 32` (needs espeak-ng, numpy, scipy), then compile `tools/CountTest.java` with `Features`, `Matcher` and `Voice`.
 
 ## Building your own
 GitHub Actions builds the app on every push to `main`. Releases are published only when the repo has a `SIGNING_KEY` secret: `password:base64-of-a-PKCS12-keystore`, with the key alias `dhikr`.

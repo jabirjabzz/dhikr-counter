@@ -136,10 +136,10 @@ final class Store extends SQLiteOpenHelper {
         return out;
     }
 
-    private File voiceFile(long id) { return new File(dir, "voice3-" + id + ".bin"); }
+    private File voiceFile(long id) { return new File(dir, "voice4-" + id + ".bin"); }
 
     void saveVoice(long id, Voice v) throws IOException {
-        File tmp = new File(dir, "voice3-" + id + ".tmp");
+        File tmp = new File(dir, "voice4-" + id + ".tmp");
         try (FileOutputStream o = new FileOutputStream(tmp)) { v.write(o); }
         if (!tmp.renameTo(voiceFile(id))) throw new IOException("could not save");
     }

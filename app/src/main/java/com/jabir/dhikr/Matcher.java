@@ -18,11 +18,12 @@ final class Matcher {
     private static final float SKIP = 0.06f, MIN_LEN = 0.7f;
     private static final float BET = 0.95f;
     private final int LIVE;
-    private static final float SURE = 0.88f;
+    private static final float SURE = 0.82f;
     /** Taught examples, and after them up to LIVE recent clear repetitions from this session. */
     private int K;
     private final int taught, anti;
-    private final float[] backs = new float[2048];
+    private final float[] backs = new float[2048], owns = new float[2048];
+    private static final float TIE = 1.1f, SURE_BACK = 0.74f;
     /** A real repetition must fit this much better than the backwards examples. */
     private static final float ORDER = 0.82f;
     private int learnt = 0;
@@ -84,7 +85,7 @@ final class Matcher {
     /** Learns from a clear repetition, so the app follows your speed and the room as you go on. */
     private void learn(Hit h) {
         int n = (int) (h.end - h.start + 1);
-        if (LIVE == 0 || h.cost > limit * SURE || n < 8 || t - h.start >= heard.length) return;
+        if (LIVE == 0 || h.cost > limit * SURE || h.cost > h.back * SURE_BACK || n < 8 || t - h.start >= heard.length) return;
         int k = taught + learnt++ % LIVE;
         tpl[k] = new float[n][];
         for (int i = 0; i < n; i++) {
@@ -106,7 +107,7 @@ final class Matcher {
         lastEnd = 9;
         float lim = inRhythm() ? limit * RHYTHM : limit;
 
-        float back = 9;
+        float back = 9, own = 9;
         for (int k = 0; k < tpl.length; k++) {
             if (tpl[k] == null) continue;
             float[][] T = tpl[k];
@@ -142,6 +143,7 @@ final class Matcher {
             }
             float cost = D[L] / L;
             if (k >= anti) { back = Math.min(back, cost); continue; }
+            if (k < taught) own = Math.min(own, cost);
             if (cost < lastEnd) lastEnd = cost;
             if (cost <= lim && (cand == null || cost < cand.cost) && t - S[L] >= MIN_LEN * L && voiced(S[L], t)) {
                 if (cand == null) cand = new Hit();
@@ -150,6 +152,7 @@ final class Matcher {
             }
         }
         backs[(int) (t % backs.length)] = back;
+        owns[(int) (t % owns.length)] = own;
         t++;
         return settle();
     }
@@ -168,8 +171,15 @@ final class Matcher {
         for (int k = 0; k < tpl.length; k++) if (tpl[k] != null) for (int g = 0; g < 4; g++)
             for (int i = 1; i < d[k][g].length; i++) if (s[k][g][i] <= blockedTo) d[k][g][i] = INF;
         h.back = 9;
+        float own = 9;
         long len = h.end - h.start + 1;
-        for (long i = Math.max(0, h.end - len / 3); i < Math.min(t, h.end + len / 3); i++) h.back = Math.min(h.back, backs[(int) (i % backs.length)]);
+        for (long i = Math.max(0, h.end - len / 3); i < Math.min(t, h.end + len / 3); i++) {
+            h.back = Math.min(h.back, backs[(int) (i % backs.length)]);
+            own = Math.min(own, owns[(int) (i % owns.length)]);
+        }
+        // What was learnt while listening may help, but never decides alone. Otherwise one false count
+        // could teach the app a noise, and it would go on counting that noise.
+        if (!ended && own > limit * TIE) return null;
         if (!ended && h.cost > h.back * ORDER) return null;
         learn(h);
         ends[nEnds++ % ends.length] = h.end;
